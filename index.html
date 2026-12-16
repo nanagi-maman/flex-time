@@ -299,7 +299,36 @@ body {
     まとめて保存
   </button>
  </div>
-</div>
+  <hr style="margin:20px 0;">
+
+<h3 style="text-align:center;">データのバックアップ</h3>
+
+<p class="sub">
+  勤怠記録と会社カレンダーの設定を保存できます
+</p>
+
+<button onclick="exportBackup()"
+  style="width:100%; padding:14px; border:0; border-radius:10px; background:#315c50; color:white; font-weight:bold;">
+  📥 データをバックアップ
+</button>
+
+<hr style="margin:20px 0;">
+
+<h3 style="text-align:center;">データの復元</h3>
+
+<p class="sub">
+  保存したバックアップから勤怠記録を復元できます
+</p>
+
+<input
+  type="file"
+  id="backupFile"
+  accept=".json,application/json"
+  style="width:100%; margin-bottom:12px;"
+  onchange="if(this.files[0]) importBackup(this.files[0])"
+>
+
+  
   
   </div>
   <div id="page-overtime" class="page">
@@ -379,6 +408,435 @@ const COMPANY_CALENDAR_2026 = {
   2026: COMPANY_CALENDAR_2026
 };
   function getFiscalYear(date) {
+  const month = date.getMonth() + 1;
+
+  return month >= 4
+    ? date.getFullYear()
+    : date.getFullYear() - 1;
+  }
+function getCompanyDayType(date) {
+  const key = dateKey(date);
+
+  // ユーザーが変更した設定を最優先
+  const overrides = JSON.parse(
+    localStorage.getItem("companyCalendarOverrides") || "{}"
+  );
+
+  if (
+    Object.prototype.hasOwnProperty.call(
+      overrides, key
+    )
+  ) {
+    return overrides[key];
+  }
+
+  // 日付から年度を判定してカレンダーを選ぶ
+  const fiscalYear = getFiscalYear(date);
+  const companyCalendar =
+    COMPANY_CALENDARS[fiscalYear] || {};
+
+  // 会社カレンダーに登録された日を優先
+  if (
+    Object.prototype.hasOwnProperty.call(
+      companyCalendar, key
+    )
+  ) {
+    return companyCalendar[key];
+  }
+
+  // 登録がない日は通常の曜日ルール
+  const weekday = date.getDay();
+
+  return weekday >= 1 && weekday <= 5
+    ? "workday"
+    : "holiday";
+}
+function saveCompanyDayOverride() {
+  const date = document.getElementById("companyDate").value;
+  const type = document.getElementById("companyDayType").value;
+
+  if (!date) {
+    alert("変更する日付を選んでね");
+    return;
+  }
+
+  const overrides = JSON.parse(
+    localStorage.getItem("companyCalendarOverrides") || "{}"
+  );
+
+  if (type === "default") {
+    delete overrides[date];
+  } else {
+    overrides[date] = type;
+  }
+
+  localStorage.setItem(
+    "companyCalendarOverrides",
+    JSON.stringify(overrides)
+  );
+
+  renderCalendar();
+  updateSummary();
+
+  alert("会社カレンダーを保存したよ！");
+}
+  function saveCompanyBulkOverrides() {
+  const input = document.getElementById(
+    "companyBulkInput"
+  ).value.trim();
+
+  if (!input) {
+    alert("日付を入力してね");
+    return;
+  }
+
+  const lines = input.split(/\r?\n/);
+  const newOverrides = {};
+  const validTypes = [
+    "workday",
+    "holiday",
+    "default"
+  ];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+
+    if (!line) continue;
+
+    const parts = line.split(",");
+    const date = parts[0].trim();
+    const type = parts[1]
+      ? parts[1].trim()
+      : "";
+
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !validTypes.includes(type)
+    ) {
+      alert(
+        (i + 1) +
+        "行目の入力が正しくないよ。\n" +
+        "例：2027-04-29,holiday"
+      );
+      return;
+    }
+
+    if (type === "default") {
+      newOverrides[date] = null;
+    } else {
+      newOverrides[date] = type;
+    }
+  }
+
+  const overrides = JSON.parse(
+    localStorage.getItem(
+      "companyCalendarOverrides"
+    ) || "{}"
+  );
+
+  for (const date in newOverrides) {
+    if (newOverrides[date] === null) {
+      delete overrides[date];
+    } else {
+      overrides[date] = newOverrides[date];
+    }
+  }
+
+  localStorage.setItem(
+    "companyCalendarOverrides",
+    JSON.stringify(overrides)
+  );
+
+  document.getElementById(
+    "companyBulkInput"
+  ).value = "";
+
+  renderCalendar();
+  updateSummary();
+
+  alert("会社カレンダーをまとめて保存したよ！");
+  }
+function getRecords() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveRecords(records) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+}
+  
+function exportBackup() {
+  const backup = {
+    records: JSON.parse(
+      localStorage.getItem("flexTimeRecords_v2") || "[]"
+    ),
+    companyCalendarOverrides: JSON.parse(
+      localStorage.getItem("companyCalendarOverrides") || "{}"
+    )
+  };
+
+  const backupText = JSON.stringify(backup, null, 2);
+
+  const overlay = document.createElement("div");
+  overlay.style.cssText = `
+    position:fixed;
+    inset:0;
+    background:#0009;
+    z-index:99999;
+    padding:20px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  `;
+
+  const panel = document.createElement("div");
+  panel.style.cssText = `
+    background:white;
+    padding:20px;
+    border-radius:12px;
+    width:100%;
+    max-width:500px;
+  `;
+
+  const title = document.createElement("h3");
+  title.textContent = "バックアップデータ";
+  title.style.color = "#315c50";
+
+  const message = document.createElement("p");
+  message.textContent = "下のデータを長押しして、すべてコピーしてね。";
+
+  const area = document.createElement("textarea");
+  area.value = backupText;
+  area.readOnly = true;
+  area.style.cssText = `
+    width:100%;
+    height:250px;
+    box-sizing:border-box;
+    font-size:12px;
+    padding:10px;
+  `;
+
+  const close = document.createElement("button");
+  close.textContent = "閉じる";
+  close.style.cssText = `
+    width:100%;
+    padding:12px;
+    margin-top:12px;
+    background:#315c50;
+    color:white;
+    border:0;
+    border-radius:8px;
+  `;
+  close.onclick = () => overlay.remove();
+
+  panel.append(title, message, area, close);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+}
+
+  
+function importBackup(file) {
+  const reader = new FileReader();
+
+  reader.onload = function(event) {
+    try {
+      const backup = JSON.parse(event.target.result);
+
+      if (
+        !backup.records ||
+        typeof backup.records !== "object" ||
+        Array.isArray(backup.records) ||
+        !backup.companyCalendarOverrides ||
+        typeof backup.companyCalendarOverrides !== "object" ||
+        Array.isArray(backup.companyCalendarOverrides)
+      ) {
+        alert("バックアップデータの形式が違うよ");
+        return;
+      }
+
+      if (!confirm("現在の勤怠記録と会社カレンダー設定を上書きするよ。いい？")) {
+        return;
+      }
+
+      localStorage.setItem(
+        "flexTimeRecords_v2",
+        JSON.stringify(backup.records)
+      );
+
+      localStorage.setItem(
+        "companyCalendarOverrides",
+        JSON.stringify(backup.companyCalendarOverrides)
+      );
+
+      alert("バックアップの復元が完了したよ！");
+      location.reload();
+
+    } catch (error) {
+      alert("読み込みに失敗したよ。データを確認してね。");
+    }
+  };
+
+  reader.readAsText(file);
+}
+
+
+function dateKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function timeText(value) {
+  if (!value) return "--:--";
+  return new Date(value).toLocaleTimeString("ja-JP", {
+    hour: "2-digit", minute: "2-digit"
+  });
+}
+
+function minutesText(minutes) {
+  const sign = minutes < 0 ? "-" : "";
+  const abs = Math.abs(minutes);
+  return sign + Math.floor(abs / 60) + "時間" + (abs % 60) + "分";
+}
+
+function getPeriod(now) {
+  const start = new Date(now.getFullYear(), now.getMonth(), 16);
+  if (now.getDate() < 16) start.setMonth(start.getMonth() - 1);
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, 15);
+  return { start, end };
+}
+
+
+
+
+function getWorkMinutes(record) {
+  if (!record || !record.clockIn || !record.clockOut) {
+    return 0;
+  }
+
+  const startDate = new Date(record.clockIn);
+  const endDate = new Date(record.clockOut);
+
+  const actualStart =
+    startDate.getHours() * 60 + startDate.getMinutes();
+
+  const actualEnd =
+    endDate.getHours() * 60 + endDate.getMinutes();
+
+  let calculationStart;
+  let calculationEnd;
+
+  if (record.workType === "afternoonLeave") {
+    calculationStart = Math.max(actualStart, 480);
+    calculationEnd = Math.min(actualEnd, 720);
+  } else if (record.workType === "morningLeave") {
+    calculationStart = Math.max(actualStart, 780);
+    calculationEnd = actualEnd;
+  } else {
+    calculationStart = Math.max(actualStart, 480);
+    calculationEnd = actualEnd;
+  }
+
+  if (calculationEnd <= calculationStart) return 0;
+
+  let minutes = calculationEnd - calculationStart;
+
+  if (
+    record.workType !== "afternoonLeave" &&
+    record.workType !== "morningLeave" &&
+    calculationStart < 720 &&
+    calculationEnd > 780
+  ) {
+    minutes -= 60;
+  }
+
+  return Math.max(0, minutes);
+}
+
+function paidLeaveMinutes(record) {
+  if (!record) return 0;
+
+  let minutes = Number(record.leaveMinutes || 0);
+
+  if (record.workType === "morningLeave") minutes += 210;
+  if (record.workType === "afternoonLeave") minutes += 255;
+  if (record.workType === "fullLeave") minutes += DAILY_STANDARD;
+
+  return minutes;
+}
+
+function clockIn() {
+  const records = getRecords();
+  const key = dateKey(new Date());
+  const record = records[key] || { workType: "normal", leaveMinutes: 0 };
+
+  if (record.workType === "fullLeave") {
+    alert("全日有休の日は出勤打刻できません");
+    return;
+  }
+
+  if (record.clockIn) {
+    alert("今日はすでに出勤記録があります");
+    return;
+  }
+
+  record.clockIn = new Date().toISOString();
+  record.clockOut = null;
+  records[key] = record;
+
+  saveRecords(records);
+  updateScreen();
+}
+
+function clockOut() {
+  const records = getRecords();
+  const key = dateKey(new Date());
+  const record = records[key];
+
+  if (!record || !record.clockIn) {
+    alert("先に出勤ボタンを押してください");
+    return;
+  }
+
+  if (record.clockOut) {
+    alert("今日はすでに退勤記録があります");
+    return;
+  }
+
+  record.clockOut = new Date().toISOString();
+  saveRecords(records);
+  updateScreen();
+}
+
+function saveWorkType() {
+  const records = getRecords();
+  const key = dateKey(new Date());
+  const type = document.getElementById("workType").value;
+  const record = records[key] || { leaveMinutes: 0 };
+
+  if (record.clockIn && type === "fullLeave") {
+    alert("出勤記録があるため、全日有休には変更できません");
+    document.getElementById("workType").value =
+      record.workType || "normal";
+    return;
+  }
+
+  if (record.clockIn && record.clockOut && type !== (record.workType || "normal")) {
+    alert("打刻済みの日の勤務区分を変更する場合は、記録の確認が必要です");
+    document.getElementById("workType").value =
+      record.workType || "normal";
+    return;
+  }
+
+  record.workType = type;
+  records[key] = record;
+  saveRecords(records);
+
+  document.getElction getFiscalYear(date) {
   const month = date.getMonth() + 1;
 
   return month >= 4
